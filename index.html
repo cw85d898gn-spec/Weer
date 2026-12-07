@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Weer</title>
+<meta name="description" content="Weerkaart van Nederland met live KNMI Harmonie voorspelling.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Weer">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff">
+<style>
+/* VOICE    calm instrument, Dutch, short labels, numbers first
+   IDEA     a printed synoptic chart: pastel fields, hairline coast, ink wind lines
+   PICTURE  the live map itself, full bleed, particles in 1px ink
+   COLOUR   Huisstijl tokens: koel grijswit, accent #4b6b9a, pastels carry the scale
+   TYPE     system sans, uppercase labels, tabular numbers; LAYOUT topbalk, map, layer row, timeline */
+:root{color-scheme:light;--bg:#f1f2f4;--vlak:#fff;--vlak-2:#fafafb;--vlak-3:#f5f6f8;--ink:#1d1d1f;--muted:#6e6e73;--zacht:#9ca0a8;--mark:#8b9099;--lijn:#dfe1e5;--lijn-2:#c8cbd1;--accent:#4b6b9a;--accent-ink:#31496e;--accent-zacht:#e8eef7;--groen:#3f6f52;--groen-zacht:#e6f0e9;--geel:#7d5f1c;--geel-zacht:#faf1da;--geel-lijn:#e8dab4;--rood:#9c4f48;--rood-zacht:#f7e7e5;--rood-lijn:#e6cbc7;--overlay:rgba(29,29,31,.28);--balk:59px;--font-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{font-family:var(--font-sans);background:var(--bg);color:var(--ink);line-height:1.5;-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:transparent}
+body.app{height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+button{font-family:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.label,.sectie{font-size:10px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);font-weight:600}
+.btn{border:1px solid var(--lijn-2);border-radius:0;background:var(--vlak);color:var(--ink);padding:8px 14px;min-height:44px;font-size:12.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:background .12s,border-color .12s}
+.btn:hover{background:var(--vlak-3);border-color:var(--zacht)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{background:var(--accent-ink);border-color:var(--accent-ink)}
+.mini{border:1px solid var(--lijn-2);background:var(--vlak);border-radius:0;min-width:44px;height:44px;padding:0 10px;font-size:14px;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.mini:hover{background:var(--vlak-3);color:var(--ink);border-color:var(--zacht)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body class="app">
+
+<style>
+.topbar{flex-shrink:0;z-index:40;background:var(--vlak);border-bottom:1px solid var(--lijn-2);padding-top:var(--st)}
+.topbar-inner{min-height:var(--balk);padding:7px 12px 7px 14px;display:flex;align-items:center;gap:8px}
+.mini:disabled{opacity:.4}
+.merk{display:flex;align-items:center;gap:11px;margin-right:auto}
+.merk .mark{width:30px;height:30px;background:var(--ink);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px;letter-spacing:.02em;flex-shrink:0}
+.merk h1{margin:0;font-size:14px;font-weight:600;letter-spacing:-.01em;line-height:1.3}
+.merk p{margin:0;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+<header class="topbar"><div class="topbar-inner">
+  <div class="merk"><div class="mark">W</div><div><h1>Weer</h1><p id="run">Voorspelling laden</p></div></div>
+  <button class="mini" id="ververs" aria-label="Voorspelling bijwerken">↻</button><button class="btn" id="plekBtn">Plekken</button>
+</div></header>
+
+<style>
+#kaart{flex:1;position:relative;overflow:hidden;background:var(--bg);touch-action:none}
+#kaart canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#fx{cursor:grab}
+.spotkaart{position:absolute;bottom:10px;left:10px;right:10px;z-index:5;background:var(--vlak);border:1px solid var(--lijn-2);padding:0;text-align:left;cursor:pointer;display:block;max-width:520px}
+.sk-kop{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--lijn)}
+.sk-naam{font-size:13px;font-weight:600;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sk-meer{font-size:11px;font-weight:600;color:var(--accent);white-space:nowrap}
+.sk-rij{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.sk-rij>div{padding:7px 12px 8px;border-right:1px solid var(--lijn)}
+.sk-rij>div:last-child{border-right:0}
+.sk-rij b{display:block;font-size:17px;font-weight:600;line-height:1.2;white-space:nowrap;letter-spacing:-.01em}
+.sk-rij b small{font-size:11px;font-weight:500;color:var(--muted);margin-left:2px}
+.sk-rij i{font-style:normal;font-size:11px;color:var(--muted);white-space:nowrap;display:flex;align-items:center;gap:4px}
+.pijl{display:inline-block;line-height:1;font-style:normal}
+.melding{position:absolute;top:10px;left:10px;right:10px;z-index:5;border:1px solid var(--geel-lijn);background:var(--geel-zacht);color:var(--geel);padding:9px 12px;font-size:12.5px;max-width:520px}
+.melding.fout{background:var(--rood-zacht);border-color:var(--rood-lijn);color:var(--rood)}
+.legenda{position:absolute;left:10px;top:10px;z-index:5;background:var(--vlak);border:1px solid var(--lijn-2);padding:7px 10px 6px;width:196px;cursor:pointer;text-align:left}
+.legenda .lg-kop{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.legenda .lg-kop span:last-child{font-size:11px;font-weight:600;color:var(--accent)}
+.lg-balk{height:8px;margin:5px 0 3px;border:1px solid var(--lijn-2)}
+.lg-ticks{position:relative;height:14px;font-size:10px;color:var(--muted);font-weight:600}
+.lg-ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.laden{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--muted);font-size:13px;z-index:6;background:var(--bg)}
+.laden .balk{width:160px;height:4px;background:var(--lijn);overflow:hidden}
+.laden .balk i{display:block;height:100%;width:30%;background:var(--accent);animation:ld 1s ease-in-out infinite alternate}
+@keyframes ld{from{transform:translateX(-100%)}to{transform:translateX(330%)}}
+</style>
+<main id="kaart" aria-label="Weerkaart van Nederland">
+  <canvas id="base"></canvas>
+  <canvas id="fx"></canvas>
+  <button class="spotkaart" id="spot" aria-label="Open de puntvoorspelling">
+    <div class="sk-kop"><span class="sk-naam" id="skNaam">Amsterdam</span><span class="sk-meer">Verwachting ›</span></div>
+    <div class="sk-rij">
+      <div><span class="label">Wind</span><b id="skW">–</b><i id="skR"></i></div>
+      <div><span class="label">Vlagen</span><b id="skG">–</b><i id="skGb"></i></div>
+      <div><span class="label">Temp</span><b id="skT">–</b><i id="skC"></i></div>
+      <div><span class="label">Regen</span><b id="skP">–</b><i>per uur</i></div>
+    </div>
+  </button>
+  <div class="melding" id="melding" hidden></div>
+  <button class="legenda" id="legenda" aria-label="Wissel eenheid">
+    <div class="lg-kop"><span class="label" id="lgNaam">Wind</span><span id="lgEenh">km/u</span></div>
+    <div class="lg-balk" id="lgBalk"></div>
+    <div class="lg-ticks" id="lgTicks"></div>
+  </button>
+  <div class="laden" id="laden"><div class="balk"><i></i></div><span id="ladenTekst">Voorspelling ophalen</span><button class="btn" id="opnieuw" hidden>Opnieuw proberen</button></div>
+</main>
+
+<style>
+.bediening{flex-shrink:0;background:var(--vlak);border-top:1px solid var(--lijn-2);padding-bottom:var(--sb);z-index:10}
+.lagen{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;padding:8px 10px 0}
+.keuze{border:1px solid var(--lijn-2);background:var(--vlak);min-height:44px;padding:6px 2px;font-size:10.5px;font-weight:600;color:var(--muted);cursor:pointer;text-transform:uppercase;letter-spacing:.06em;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;transition:background .12s}
+.keuze:hover{background:var(--vlak-3)}
+.keuze.aan{color:var(--ink);border-color:var(--ink);background:var(--vlak-3)}
+.keuze .sw{width:22px;height:5px;border:1px solid var(--lijn-2)}
+.tijd{display:flex;align-items:stretch;gap:8px;padding:30px 10px 10px}
+.tijd .mini{height:auto;min-height:62px;font-size:13px;color:var(--ink)}
+.strookdoos{flex:1;position:relative;border:1px solid var(--lijn-2);background:var(--vlak-3)}
+.strook{overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;height:62px;overscroll-behavior-x:contain}
+.strook::-webkit-scrollbar{display:none}
+.rail{display:flex;position:relative;height:100%;width:max-content}
+.rail .pad{flex:none;width:calc(50cqw - 7px)}
+.strookdoos{container-type:inline-size}
+.u{flex:none;width:14px;height:100%;position:relative;scroll-snap-align:center;cursor:pointer;border:0;padding:0;background:none}
+.u b{position:absolute;left:2px;right:2px;bottom:12px;background:var(--accent-zacht);border-top:1px solid var(--accent)}
+.u::after{content:"";position:absolute;left:6px;bottom:0;width:1px;height:5px;background:var(--lijn-2)}
+.u.d6::after{height:8px;background:var(--mark)}
+.u.d0::before{content:"";position:absolute;left:0;top:0;bottom:0;width:1px;background:var(--lijn-2)}
+.u.voorbij b{opacity:.45}
+.dag{position:absolute;top:3px;font-size:10px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);white-space:nowrap;padding-left:4px;pointer-events:none}
+.wijzer{position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--accent);pointer-events:none}
+.tijdlabel{position:absolute;left:50%;top:-1px;transform:translate(-50%,-100%);background:var(--accent);color:#fff;font-size:11.5px;font-weight:600;padding:3px 8px;white-space:nowrap;pointer-events:none}
+</style>
+<footer class="bediening">
+  <div class="lagen" id="lagen" role="group" aria-label="Kaartlaag"></div>
+  <div class="tijd">
+    <button class="mini" id="play" aria-label="Afspelen">▶</button>
+    <div class="strookdoos">
+      <div class="strook" id="strook" tabindex="0" aria-label="Tijdlijn, veeg om door de uren te gaan"><div class="rail" id="rail"></div></div>
+      <div class="wijzer"></div>
+      <div class="tijdlabel" id="tijdlabel">–</div>
+    </div>
+  </div>
+</footer>
+
+<style>
+.paneel{position:fixed;top:calc(var(--balk) + var(--st));right:0;bottom:0;width:480px;max-width:100%;background:var(--vlak);border-left:1px solid var(--lijn-2);transform:translateX(102%);transition:transform .18s;z-index:30;display:flex;flex-direction:column}
+.paneel.open{transform:none}
+.paneel-kop{padding:12px 12px 12px 16px;border-bottom:1px solid var(--lijn-2);display:flex;align-items:flex-start;gap:12px}
+.paneel-kop h3{margin:0;font-size:14.5px;font-weight:600;letter-spacing:-.01em}
+.paneel-kop p{margin:3px 0 0;font-size:12px;color:var(--muted)}
+.sluit{border:1px solid var(--lijn-2);background:var(--vlak);width:44px;height:44px;cursor:pointer;color:var(--muted);font-size:13px;margin-left:auto;flex-shrink:0}
+.paneel-body{padding:16px;overflow:auto;flex:1;overscroll-behavior:contain}
+.paneel-voet{padding:10px 16px calc(10px + var(--sb));border-top:1px solid var(--lijn-2);background:var(--vlak-3);display:flex;gap:7px}
+.paneel-voet .btn{flex:1}
+.sectie{margin:22px 0 9px;padding-bottom:6px;border-bottom:1px solid var(--lijn)}
+.sectie:first-child{margin-top:0}
+.nu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid var(--lijn-2)}
+.nu>div{padding:10px 12px;border-right:1px solid var(--lijn);border-bottom:1px solid var(--lijn)}
+.nu>div:nth-child(2n){border-right:0}
+.nu>div:nth-last-child(-n+2){border-bottom:0}
+.nu b{display:block;font-size:30px;font-weight:600;line-height:1.1;letter-spacing:-.02em;white-space:nowrap}
+.nu b small{font-size:13px;font-weight:500;color:var(--muted);margin-left:3px;letter-spacing:0}
+.nu i{font-style:normal;font-size:12px;color:var(--muted)}
+.fig{position:relative;height:170px;border:1px solid var(--lijn-2);background:var(--vlak)}
+.fig.laag{height:130px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.fig text{font-family:var(--font-sans);font-size:10px;fill:var(--muted);font-weight:600}
+.sleutel{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--muted);font-weight:600;margin-top:6px}
+.sleutel span{display:inline-flex;align-items:center;gap:6px}
+.sleutel i{display:inline-block;width:14px;height:8px}
+.tabel-doos{border:1px solid var(--lijn-2);background:var(--vlak);overflow-x:auto;overscroll-behavior-x:contain}
+table.tabel{border-collapse:separate;border-spacing:0;font-size:12.5px}
+table.tabel th,table.tabel td{border-bottom:1px solid var(--lijn);border-right:1px solid var(--lijn);white-space:nowrap}
+table.tabel thead th{background:var(--vlak-3);padding:6px 0;text-align:center;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;border-bottom:1px solid var(--lijn-2);min-width:42px;line-height:1.3}
+table.tabel th.vast{position:sticky;left:0;z-index:2;background:var(--vlak);text-align:left;padding:7px 10px;font-weight:600;font-size:10px;text-transform:uppercase;letter-spacing:.09em;color:var(--muted);border-right:1px solid var(--lijn-2);min-width:76px}
+table.tabel thead th.vast{background:var(--vlak-3);z-index:3}
+table.tabel td{padding:7px 0;text-align:center;cursor:pointer}
+table.tabel tr :is(td,th).gekozen{box-shadow:inset 2px 0 0 var(--accent),inset -2px 0 0 var(--accent)}
+table.tabel thead th.gekozen{background:var(--accent);color:#fff;box-shadow:none}
+table.tabel th.dagstart,table.tabel td.dagstart{border-left:1px solid var(--lijn-2)}
+.eenheden{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.eenheden.twee{grid-template-columns:repeat(2,minmax(0,1fr))}
+.noot{font-size:11.5px;color:var(--muted);margin:14px 0 0;line-height:1.5}
+</style>
+<aside class="paneel" id="paneel" aria-hidden="true">
+  <div class="paneel-kop"><div><h3 id="pNaam">Amsterdam</h3><p id="pSub">Puntvoorspelling</p></div><button class="sluit" id="pSluit" aria-label="Sluiten">✕</button></div>
+  <div class="paneel-body" id="pBody">
+    <div class="sectie">Gekozen uur</div>
+    <div class="nu" id="pNu"></div>
+    <div class="sectie">Wind en vlagen</div>
+    <div class="fig" id="figWind"><svg></svg></div>
+    <div class="sleutel"><span><i style="background:var(--accent-zacht);border-top:1px solid #9fb6dc"></i>Vlagen</span><span><i style="height:2px;background:var(--accent)"></i>Wind</span><span><i style="width:2px;height:10px;background:var(--ink)"></i>Gekozen uur</span></div>
+    <div class="sectie">Temperatuur en regen</div>
+    <div class="fig laag" id="figTemp"><svg></svg></div>
+    <div class="sleutel"><span><i style="height:2px;background:var(--ink)"></i>Temperatuur</span><span><i style="background:#9fb6dc"></i>Regen per uur</span></div>
+    <div class="sectie">Per uur</div>
+    <div class="tabel-doos" id="tabelDoos"><table class="tabel" id="tabel"></table></div>
+    <div class="sectie">Eenheid wind</div>
+    <div class="eenheden" id="eenheden"></div>
+    <div class="sectie">Windweergave</div>
+    <div class="eenheden twee" id="weergave"></div>
+    <p class="noot" id="pNoot"></p>
+  </div>
+  <div class="paneel-voet"><button class="btn primary" id="pKaart">Terug naar kaart</button></div>
+</aside>
+
+<style>
+.overlay{position:fixed;inset:0;background:var(--overlay);display:flex;align-items:flex-start;justify-content:center;padding:calc(var(--st) + 70px) 12px 12px;z-index:60}
+.overlay[hidden]{display:none}
+.modal{background:var(--vlak);border:1px solid var(--lijn-2);width:100%;max-width:460px;max-height:calc(100dvh - var(--st) - 90px);display:flex;flex-direction:column}
+.modal-kop{padding:14px 12px 12px 16px;border-bottom:1px solid var(--lijn-2);display:flex;gap:12px;align-items:flex-start}
+.modal-kop h3{margin:0;font-size:15px;font-weight:600}
+.modal-kop p{margin:3px 0 0;font-size:12.5px;color:var(--muted)}
+.modal-body{padding:12px 16px 16px;overflow:auto}
+input[type=search]{width:100%;border:1px solid var(--lijn-2);border-radius:0;padding:10px 12px;font-family:inherit;font-size:16px;color:var(--ink);background:var(--vlak);outline:none;margin-bottom:12px;-webkit-appearance:none}
+input[type=search]:focus{border-color:var(--accent)}
+.lijst{display:flex;flex-direction:column}
+.lijst-rij{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--lijn);background:var(--vlak);padding:11px 12px;font-size:13px;cursor:pointer;margin-bottom:-1px;min-height:46px}
+.lijst-rij:hover{background:var(--accent-zacht);border-color:var(--accent);position:relative;z-index:1}
+.lijst-rij .titel{flex:1;font-weight:500}
+.lijst-rij .waarde{font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap}
+.tag{font-size:9px;font-weight:700;color:var(--muted);border:1px solid var(--lijn-2);padding:2px 4px;letter-spacing:.06em}
+.leeg{padding:28px 0;text-align:center;color:var(--muted);font-size:13px}
+.toast{position:fixed;bottom:calc(172px + var(--sb));left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink);color:#fff;padding:10px 16px;font-size:12.5px;font-weight:500;opacity:0;transition:transform .2s,opacity .2s;z-index:80;max-width:90vw;pointer-events:none}
+.toast.show{transform:translateX(-50%);opacity:1}
+</style>
+<div class="overlay" id="plekken" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="plekTitel">
+    <div class="modal-kop"><div><h3 id="plekTitel">Plekken</h3><p>Wind op het gekozen uur</p></div><button class="sluit" id="plekSluit" aria-label="Sluiten">✕</button></div>
+    <div class="modal-body">
+      <input type="search" id="zoek" placeholder="Zoek een plaats" autocomplete="off">
+      <div class="lijst" id="plekLijst"></div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const RM=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const store={get(k,d){try{const v=localStorage.getItem('wk.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('wk.'+k,JSON.stringify(v))}catch(e){}}};
+
+const CITIES=[['Amsterdam',52.3728,4.8936,1],['Rotterdam',51.9244,4.4777,1],['Den Haag',52.0705,4.3007,1],['Utrecht',52.0907,5.1214,1],['Groningen',53.2194,6.5665,1],['Eindhoven',51.4416,5.4697,1],['Maastricht',50.8514,5.691,1],['Antwerpen',51.2194,4.4025,1,'BE'],['Brussel',50.8503,4.3517,1,'BE'],['Leeuwarden',53.2012,5.7999,2],['Zwolle',52.5168,6.083,2],['Arnhem',51.9851,5.8987,2],['Den Helder',52.9563,4.7601,2],['Vlissingen',51.4426,3.5736,2],['Enschede',52.2215,6.8937,2],['Lelystad',52.5185,5.4714,2],['Breda',51.5719,4.7683,2],['Haarlem',52.3874,4.6462,2],['Düsseldorf',51.2277,6.7735,2,'DE'],['Gent',51.0543,3.7174,2,'BE'],['Weesp',52.3076,5.0415,3],['Zandvoort',52.3713,4.5331,3],['IJmuiden',52.4583,4.6194,3],['Nijmegen',51.8126,5.8372,3],['Den Bosch',51.6978,5.3037,3],['Amersfoort',52.1561,5.3878,3],['Apeldoorn',52.2112,5.9699,3],['Alkmaar',52.6324,4.7534,3],['Hoorn',52.6424,5.0597,3],['Assen',52.9929,6.5642,3],['Venlo',51.3704,6.1724,3],['Den Burg (Texel)',53.0544,4.7975,3],['Terschelling',53.3601,5.2181,3],['Scheveningen',52.1086,4.2731,3],['Brugge',51.2093,3.2247,3,'BE'],['Emden',53.367,7.206,3,'DE']];
+
+const LAYERS={
+ wind:{naam:'Wind',var:0,wind:true,pal:[[0,'#f6f7f9'],[2,'#e8eef7'],[5,'#cfdbee'],[8,'#adc1e0'],[11,'#8fa8d2'],[14,'#e8d9ae'],[17,'#ddb98a'],[21,'#d49a8f'],[25,'#b97268']]},
+ vlagen:{naam:'Vlagen',var:2,wind:true,pal:null},
+ regen:{naam:'Regen',var:4,eenh:'mm/u',pal:[[0,'#f6f7f9'],[.1,'#e3eaf5'],[.5,'#c3d3ec'],[1,'#9fb6dc'],[2,'#7b97c6'],[4,'#5a79a8'],[8,'#3f5b86']],ticks:[0,1,2,4,8],fmt:v=>nl(v,v<1&&v>0?1:0)},
+ temp:{naam:'Temp',var:3,eenh:'°C',pal:[[-10,'#8fa8d2'],[-4,'#b5c6e3'],[0,'#d3dff0'],[4,'#eaf0f7'],[8,'#f6f5f0'],[12,'#f8eed3'],[18,'#f0dcae'],[24,'#ecc7bd'],[30,'#d99d94']],ticks:[-10,0,10,20,30],fmt:v=>nl(v,0)},
+ wolken:{naam:'Wolken',var:5,eenh:'%',pal:[[0,'#f8f9fa'],[30,'#eceef1'],[60,'#dcdfe4'],[85,'#cbcfd6'],[100,'#bcc1c9']],ticks:[0,25,50,75,100],fmt:v=>nl(v,0)}
+};
+LAYERS.vlagen.pal=LAYERS.wind.pal;
+const ORDER=['wind','vlagen','regen','temp','wolken'];
+const UNITS={kmh:{n:'km/u',f:v=>v*3.6,d:0},ms:{n:'m/s',f:v=>v,d:1},kn:{n:'kn',f:v=>v*1.943844,d:0},bft:{n:'Bft',f:v=>bft(v),d:0}};
+const UORDER=['kmh','ms','kn','bft'];
+const BFT=[.3,1.6,3.4,5.5,8,10.8,13.9,17.2,20.8,24.5,28.5,32.7];
+function bft(v){let b=0;while(b<12&&v>=BFT[b])b++;return b}
+function nl(v,d){return Number(v).toLocaleString('nl-NL',{minimumFractionDigits:d,maximumFractionDigits:d})}
+const RICHT=['N','NNO','NO','ONO','O','OZO','ZO','ZZO','Z','ZZW','ZW','WZW','W','WNW','NW','NNW'];
+const rnaam=d=>RICHT[Math.round(((d%360)+360)%360/22.5)%16];
+const DAG=['Zo','Ma','Di','Wo','Do','Vr','Za'],MND=['jan','feb','mrt','apr','mei','jun','jul','aug','sep','okt','nov','dec'];
+const pad=n=>String(n).padStart(2,'0');
+const my=lat=>Math.log(Math.tan(Math.PI/4+lat*Math.PI/360))*180/Math.PI;
+const imy=Y=>(2*Math.atan(Math.exp(Y*Math.PI/180))-Math.PI/2)*180/Math.PI;
+const hex=h=>[parseInt(h.slice(1,3),16),parseInt(h.slice(3,5),16),parseInt(h.slice(5,7),16)];
+
+const st={weergave:store.get('weergave','bewegend'),laag:store.get('laag','wind'),eenh:store.get('eenh','kmh'),spot:store.get('spot',{n:'Amsterdam',lat:52.3728,lon:4.8936}),h:0};
+if(!LAYERS[st.laag])st.laag='wind';if(!UNITS[st.eenh])st.eenh='kmh';
+let M,F,H,N,NX,NY,LAT0,LON0,DD,T0,nowIdx=0,GX0,GX1,GY0,GY1,geo,paths;
+const view={cx:5.15,cy:my(52.2),s:0,w:0,h:0,smin:0};
+const luts={};
+
+function lut(pal){const lo=pal[0][0],hi=pal[pal.length-1][0],out=new Uint8Array(768);const cs=pal.map(p=>[p[0],hex(p[1])]);
+ for(let i=0;i<256;i++){const v=lo+(hi-lo)*i/255;let k=0;while(k<cs.length-2&&v>cs[k+1][0])k++;const a=cs[k],b=cs[k+1],t=Math.max(0,Math.min(1,(v-a[0])/(b[0]-a[0])));for(let c=0;c<3;c++)out[i*3+c]=Math.round(a[1][c]+(b[1][c]-a[1][c])*t)}
+ return {lo,hi,rgb:out}}
+function kleur(laag,v){const L=luts[laag];let i=Math.round((v-L.lo)/(L.hi-L.lo)*255);i=i<0?0:i>255?255:i;return `rgb(${L.rgb[i*3]},${L.rgb[i*3+1]},${L.rgb[i*3+2]})`}
+
+/* ---------- data ---------- */
+const GRID={lat0:50.7,lon0:3.0,d:0.25,ny:13,nx:19,H:96};
+const VARS=['wind_speed_10m','wind_direction_10m','wind_gusts_10m','temperature_2m','precipitation','cloud_cover'];
+const Q=[v=>v*4,v=>v/2,v=>v*4,v=>(v+40)*2,v=>v*10,v=>v],DEQ=[q=>q/4,q=>q*2,q=>q/4,q=>q/2-40,q=>q/10,q=>q];
+function gridUrl(model){const LA=[],LO=[];for(let y=0;y<GRID.ny;y++)for(let x=0;x<GRID.nx;x++){LA.push((GRID.lat0+y*GRID.d).toFixed(2));LO.push((GRID.lon0+x*GRID.d).toFixed(2))}
+ return 'https://api.open-meteo.com/v1/forecast?latitude='+LA.join(',')+'&longitude='+LO.join(',')+'&hourly='+VARS.join(',')+'&wind_speed_unit=ms&timeformat=unixtime&forecast_hours='+GRID.H+'&timezone=GMT'+(model?'&models='+model:'')}
+async function haalLive(){let model='KNMI Harmonie',r=await fetch(gridUrl('knmi_seamless'),{cache:'no-store'});
+ if(!r.ok){model='Open-Meteo best match';r=await fetch(gridUrl(''),{cache:'no-store'})}
+ if(!r.ok)throw new Error('http '+r.status);
+ const js=await r.json(),arr=Array.isArray(js)?js:[js],n=GRID.nx*GRID.ny;if(arr.length!==n||!arr[0].hourly)throw new Error('rooster');
+ const Hh=arr[0].hourly.time.length,raw=new Uint8Array(6*Hh*n);let k=0;
+ VARS.forEach((nm,vi)=>{for(let h=0;h<Hh;h++)for(let i=0;i<n;i++){const v=arr[i].hourly[nm][h];raw[k++]=v==null?(vi===3?80:0):Math.max(0,Math.min(254,Math.round(Q[vi](v))))}});
+ return {t0:arr[0].hourly.time[0],H:Hh,model,opgehaald:Date.now(),raw}}
+function b64(u){let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)}
+function unb64(s){const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u}
+function bewaar(d){try{localStorage.setItem('wk.cache',JSON.stringify({t0:d.t0,H:d.H,model:d.model,opgehaald:d.opgehaald,raw:b64(d.raw)}))}catch(e){}}
+function leesCache(){try{const c=JSON.parse(localStorage.getItem('wk.cache'));if(!c||!c.raw)return null;c.raw=unb64(c.raw);return c}catch(e){return null}}
+function apply(d){M=d;H=d.H;NX=GRID.nx;NY=GRID.ny;N=NX*NY;LAT0=GRID.lat0;LON0=GRID.lon0;DD=GRID.d;T0=d.t0;const HN=H*N;
+ F=DEQ.map((f,k)=>{const a=new Float32Array(HN);for(let i=0;i<HN;i++)a[i]=f(d.raw[k*HN+i]);return a});
+ const U=new Float32Array(HN),V=new Float32Array(HN);
+ for(let i=0;i<HN;i++){const s=F[0][i],r=F[1][i]*Math.PI/180;U[i]=-s*Math.sin(r);V[i]=-s*Math.cos(r)}
+ F.U=U;F.V=V;GX0=LON0;GX1=LON0+(NX-1)*DD;GY0=my(LAT0);GY1=my(LAT0+(NY-1)*DD)}
+async function load(){const gj=await fetch('geo.json').then(r=>{if(!r.ok)throw new Error('geo');return r.json()});
+ geo=gj;paths={sea:new Path2D(gj.sea),coast:new Path2D(gj.coast),borders:new Path2D(gj.borders)};
+ for(const k of ORDER)luts[k]=lut(LAYERS[k].pal)}
+function sample(arr,h,lat,lon){let fx=(lon-LON0)/DD,fy=(lat-LAT0)/DD;fx=fx<0?0:fx>NX-1.001?NX-1.001:fx;fy=fy<0?0:fy>NY-1.001?NY-1.001:fy;
+ const x=fx|0,y=fy|0,tx=fx-x,ty=fy-y,o=h*N+y*NX+x;
+ return (arr[o]*(1-tx)+arr[o+1]*tx)*(1-ty)+(arr[o+NX]*(1-tx)+arr[o+NX+1]*tx)*ty}
+function punt(h,lat,lon){const u=sample(F.U,h,lat,lon),v=sample(F.V,h,lat,lon);let d=Math.atan2(-u,-v)*180/Math.PI;if(d<0)d+=360;
+ return {ws:sample(F[0],h,lat,lon),wd:d,wg:sample(F[2],h,lat,lon),t:sample(F[3],h,lat,lon),p:Math.max(0,sample(F[4],h,lat,lon)),c:sample(F[5],h,lat,lon)}}
+const lval=(laag,p)=>({wind:p.ws,vlagen:p.wg,regen:p.p,temp:p.t,wolken:p.c})[laag];
+const wfmt=(v,u=st.eenh)=>nl(UNITS[u].f(v),UNITS[u].d);
+const tijd=h=>new Date((T0+h*3600)*1000);
+const tlabel=h=>{const d=tijd(h);return DAG[d.getDay()]+' '+pad(d.getHours())+':00'};
+
+/* ---------- kaart ---------- */
+const base=$('base'),fx=$('fx'),bc=base.getContext('2d'),fc=fx.getContext('2d');
+const fimg=document.createElement('canvas');fimg.width=180;fimg.height=200;const fictx=fimg.getContext('2d');
+let dpr=1,needBase=true;const FONT='600 11px '+getComputedStyle(document.body).fontFamily;
+let padB=0;function size(){const r=$('kaart').getBoundingClientRect();padB=$('spot').offsetHeight+20;const first=!view.smin;dpr=Math.min(2.5,window.devicePixelRatio||1);view.w=r.width;view.h=r.height;
+ for(const c of [base,fx]){c.width=Math.round(r.width*dpr);c.height=Math.round(r.height*dpr)}
+ const smin=Math.max(view.w/(GX1-GX0),(view.h-padB)/(GY1-GY0));const ratio=view.smin?view.s/view.smin:1;view.smin=smin;view.s=Math.max(smin,Math.min(smin*10,smin*ratio));if(first){view.cx=5.15;view.cy=my(52.15)-padB/2/view.s}clamp();needBase=true;resetParticles()}
+function clamp(){const hw=view.w/2/view.s,hh=view.h/2/view.s;
+ view.cx=(GX1-GX0)>2*hw?Math.max(GX0+hw,Math.min(GX1-hw,view.cx)):(GX0+GX1)/2;
+ const lo=GY0-padB/view.s;view.cy=(GY1-lo)>2*hh?Math.max(lo+hh,Math.min(GY1-hh,view.cy)):(lo+GY1)/2}
+const sx=X=>(X-view.cx)*view.s+view.w/2,sy=Y=>view.h/2-(Y-view.cy)*view.s;
+const wx=x=>(x-view.w/2)/view.s+view.cx,wy=y=>view.cy-(y-view.h/2)/view.s;
+
+function buildField(){const L=LAYERS[st.laag],arr=F[L.var],T=luts[st.laag],W=fimg.width,Hh=fimg.height,img=fictx.createImageData(W,Hh),d=img.data;
+ for(let j=0;j<Hh;j++){const lat=imy(GY1-(j+.5)/Hh*(GY1-GY0));for(let i=0;i<W;i++){const lon=GX0+(i+.5)/W*(GX1-GX0);const v=sample(arr,st.h,lat,lon);let k=Math.round((v-T.lo)/(T.hi-T.lo)*255);k=k<0?0:k>255?255:k;const o=(j*W+i)*4;d[o]=T.rgb[k*3];d[o+1]=T.rgb[k*3+1];d[o+2]=T.rgb[k*3+2];d[o+3]=255}}
+ fictx.putImageData(img,0,0);needBase=true}
+
+function drawBase(){const c=bc,s=view.s;c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle='#f1f2f4';c.fillRect(0,0,view.w,view.h);
+ c.imageSmoothingEnabled=true;c.imageSmoothingQuality='high';c.drawImage(fimg,sx(GX0),sy(GY1),(GX1-GX0)*s,(GY1-GY0)*s);
+ const k=s/1000;c.setTransform(dpr*k,0,0,-dpr*k,dpr*((geo.x0-view.cx)*s+view.w/2),dpr*(view.h/2+(view.cy-geo.y0)*s));
+ c.fillStyle='rgba(49,73,110,.1)';c.fill(paths.sea,'evenodd');
+ c.lineJoin='round';c.lineWidth=1/k;c.strokeStyle='rgba(110,110,115,.75)';c.stroke(paths.coast);
+ c.strokeStyle='rgba(139,144,153,.9)';c.setLineDash([3/k,2.5/k]);c.stroke(paths.borders);c.setLineDash([]);
+ c.setTransform(dpr,0,0,dpr,0,0);
+ const z=view.s/view.smin,boxes=[];c.font=FONT;c.textBaseline='middle';c.lineJoin='round';
+ const sp=[sx(st.spot.lon),sy(my(st.spot.lat))];boxes.push([sp[0]-12,sp[1]-12,24,24]);
+ for(const [n,la,lo,tier] of CITIES){if(tier===2&&z<1.5||tier===3&&z<2.4)continue;const x=sx(lo),y=sy(my(la));if(x<-40||y<-20||x>view.w+40||y>view.h+20)continue;
+  const tw=c.measureText(n).width,b=[x-3,y-8,tw+12,16];if(boxes.some(o=>b[0]<o[0]+o[2]&&b[0]+b[2]>o[0]&&b[1]<o[1]+o[3]&&b[1]+b[3]>o[1]))continue;boxes.push(b);
+  c.fillStyle='#1d1d1f';c.fillRect(x-2,y-2,4,4);c.strokeStyle='rgba(255,255,255,.85)';c.lineWidth=3;c.strokeText(n,x+6,y);c.fillText(n,x+6,y)}
+ c.fillStyle='#4b6b9a';c.fillRect(sp[0]-6,sp[1]-6,12,12);c.strokeStyle='#fff';c.lineWidth=2;c.strokeRect(sp[0]-6,sp[1]-6,12,12);c.strokeStyle='#1d1d1f';c.lineWidth=1;c.strokeRect(sp[0]-7.5,sp[1]-7.5,15,15);
+ needBase=false;if(pijlen())drawArrows()}
+
+/* ---------- deeltjes ---------- */
+const TL=14,ALPHA=[.32,.58,.88];let PN=0,PX,PY,PL,PA,PM,PD,PS,lastT=0,trailsClear=false;
+function spawnAt(i){const x0=Math.max(GX0,wx(0)),x1=Math.min(GX1,wx(view.w)),y0=Math.max(GY0,wy(view.h)),y1=Math.min(GY1,wy(0)),o=i*TL;
+ PX[o]=x0+Math.random()*(x1-x0);PY[o]=y0+Math.random()*(y1-y0);PL[i]=1;PA[i]=0;PM[i]=70+Math.random()*90|0;PD[i]=0}
+function resetParticles(){PN=Math.min(2200,Math.round(view.w*view.h/190));PX=new Float32Array(PN*TL);PY=new Float32Array(PN*TL);PL=new Uint8Array(PN);PA=new Uint16Array(PN);PM=new Uint16Array(PN);PD=new Uint8Array(PN);PS=new Uint8Array(PN);
+ for(let i=0;i<PN;i++){spawnAt(i);PA[i]=Math.random()*PM[i]|0}}
+function step(t){const dt=lastT?Math.min(3,Math.max(.5,(t-lastT)/16.7)):1;lastT=t;const K=.32*dt/view.s,h=st.h;
+ for(let i=0;i<PN;i++){const o=i*TL;
+  if(PD[i]){if(PL[i]<=1)spawnAt(i);else PL[i]--;continue}
+  const x=PX[o],y=PY[o];if(++PA[i]>PM[i]||x<GX0||x>GX1||y<GY0||y>GY1){PD[i]=1;continue}
+  const lat=imy(y),u=sample(F.U,h,lat,x),v=sample(F.V,h,lat,x),sp=Math.hypot(u,v);PS[i]=sp<3?0:sp<8?1:2;
+  const n=Math.min(TL,PL[i]+1);for(let k=n-1;k>0;k--){PX[o+k]=PX[o+k-1];PY[o+k]=PY[o+k-1]}PL[i]=n;PX[o]=x+u*K;PY[o]=y+v*K}
+ const c=fc;c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,view.w,view.h);c.lineWidth=1.1;c.lineCap='round';c.lineJoin='round';
+ const s=view.s,ox=view.w/2-view.cx*s,oy=view.h/2+view.cy*s,P=[];for(let j=0;j<12;j++)P.push(new Path2D());
+ for(let i=0;i<PN;i++){const o=i*TL,n=PL[i],b=PS[i]*4;if(n<2)continue;
+  for(let g=0;g<4;g++){const k0=g*4,k1=Math.min(n-1,k0+4);if(k0>=k1)break;const p=P[b+g];p.moveTo(PX[o+k0]*s+ox,oy-PY[o+k0]*s);for(let k=k0+1;k<=k1;k++)p.lineTo(PX[o+k]*s+ox,oy-PY[o+k]*s)}}
+ for(let b=0;b<3;b++)for(let g=0;g<4;g++){c.strokeStyle='rgba(29,29,31,'+(ALPHA[b]*(1-g*.23)).toFixed(3)+')';c.stroke(P[b*4+g])}}
+function drawArrows(){const c=fc;c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,view.w,view.h);c.strokeStyle='rgba(29,29,31,.7)';c.lineWidth=1;c.beginPath();
+ for(let y=60;y<view.h;y+=38)for(let x=19;x<view.w;x+=38){const lat=imy(wy(y)),lon=wx(x);if(lon<GX0||lon>GX1||lat<LAT0||lat>LAT0+(NY-1)*DD)continue;
+  const u=sample(F.U,st.h,lat,lon),v=sample(F.V,st.h,lat,lon),s=Math.hypot(u,v),L=Math.min(16,4+s*1.1),dx=u/(s||1)*L,dy=-v/(s||1)*L;
+  c.moveTo(x-dx/2,y-dy/2);c.lineTo(x+dx/2,y+dy/2);const a=Math.atan2(dy,dx);c.lineTo(x+dx/2-4*Math.cos(a-.5),y+dy/2-4*Math.sin(a-.5));c.moveTo(x+dx/2,y+dy/2);c.lineTo(x+dx/2-4*Math.cos(a+.5),y+dy/2-4*Math.sin(a+.5))}
+ c.stroke()}
+const pijlen=()=>st.weergave==='pijlen';
+function loop(t){requestAnimationFrame(loop);if(!F||document.hidden)return;try{if(needBase)drawBase();if(!pijlen())step(t)}catch(e){}}
+
+/* ---------- gebaren ---------- */
+const ptr=new Map();let gest=null,lastTap=0;
+fx.addEventListener('pointerdown',e=>{fx.setPointerCapture(e.pointerId);ptr.set(e.pointerId,{x:e.offsetX,y:e.offsetY});
+ if(ptr.size===1)gest={t:Date.now(),x:e.offsetX,y:e.offsetY,moved:false,cx:view.cx,cy:view.cy};else gest&&(gest.moved=true,gest.pinch=pinchStart())});
+function pinchStart(){const [a,b]=[...ptr.values()];return {d:Math.hypot(a.x-b.x,a.y-b.y),s:view.s,mx:(a.x+b.x)/2,my:(a.y+b.y)/2,wx:wx((a.x+b.x)/2),wy:wy((a.y+b.y)/2)}}
+fx.addEventListener('pointermove',e=>{if(!ptr.has(e.pointerId)||!gest)return;ptr.set(e.pointerId,{x:e.offsetX,y:e.offsetY});
+ if(ptr.size>=2&&gest.pinch){const [a,b]=[...ptr.values()],g=gest.pinch;view.s=Math.max(view.smin,Math.min(view.smin*10,g.s*Math.hypot(a.x-b.x,a.y-b.y)/(g.d||1)));const mx=(a.x+b.x)/2,mY=(a.y+b.y)/2;view.cx=g.wx-(mx-view.w/2)/view.s;view.cy=g.wy+(mY-view.h/2)/view.s}
+ else if(ptr.size===1){const dx=e.offsetX-gest.x,dy=e.offsetY-gest.y;if(!gest.moved&&Math.hypot(dx,dy)<7)return;gest.moved=true;view.cx=gest.cx-dx/view.s;view.cy=gest.cy+dy/view.s}
+ clamp();needBase=true;trailsClear=true});
+function up(e){if(!ptr.has(e.pointerId))return;ptr.delete(e.pointerId);
+ if(ptr.size===0&&gest){if(!gest.moved&&Date.now()-gest.t<350){const now=Date.now();if(now-lastTap<300){zoomAt(e.offsetX,e.offsetY,2);lastTap=0}else{lastTap=now;kiesPunt(e.offsetX,e.offsetY)}}gest=null;resetParticlesSoft()}
+ else if(ptr.size===1&&gest){const [a]=[...ptr.values()];gest={t:0,x:a.x,y:a.y,moved:true,cx:view.cx,cy:view.cy}}}
+fx.addEventListener('pointerup',up);fx.addEventListener('pointercancel',up);
+fx.addEventListener('wheel',e=>{e.preventDefault();zoomAt(e.offsetX,e.offsetY,Math.exp(-e.deltaY*.0015))},{passive:false});
+function zoomAt(x,y,f){const X=wx(x),Y=wy(y);view.s=Math.max(view.smin,Math.min(view.smin*10,view.s*f));view.cx=X-(x-view.w/2)/view.s;view.cy=Y+(y-view.h/2)/view.s;clamp();needBase=true;resetParticlesSoft()}
+let rsT;function resetParticlesSoft(){clearTimeout(rsT);rsT=setTimeout(resetParticles,60)}
+function kiesPunt(x,y){const lat=imy(wy(y)),lon=wx(x);let best=null,bd=9e9;
+ for(const [n,la,lo] of CITIES){const d=Math.hypot((la-lat)*111,(lo-lon)*68);if(d<bd){bd=d;best=n}}
+ const naam=bd<6?best:nl(lat,2)+'° NB, '+nl(lon,2)+'° OL';setSpot({n:naam,lat,lon})}
+function setSpot(s){st.spot=s;store.set('spot',s);needBase=true;updSpot();bars();if($('paneel').classList.contains('open'))paneel()}
+
+/* ---------- spotkaart, legenda ---------- */
+function updSpot(){const p=punt(st.h,st.spot.lat,st.spot.lon),u=UNITS[st.eenh];
+ $('skNaam').textContent=st.spot.n;
+ $('skW').innerHTML=esc(wfmt(p.ws))+'<small>'+esc(u.n)+'</small>';
+ $('skR').innerHTML='<span class="pijl" style="transform:rotate('+Math.round(p.wd)+'deg)">↓</span>'+rnaam(p.wd);
+ $('skG').innerHTML=esc(wfmt(p.wg))+'<small>'+esc(u.n)+'</small>';$('skGb').textContent=bft(p.wg)+' Bft';
+ $('skT').textContent=nl(p.t,0)+'°';$('skC').textContent=nl(p.c,0)+'% bewolkt';
+ $('skP').innerHTML=esc(nl(p.p,1))+'<small>mm</small>'}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c])}
+function legenda(){const L=LAYERS[st.laag],T=luts[st.laag];$('lgNaam').textContent=L.naam;
+ $('lgBalk').style.background='linear-gradient(90deg,'+L.pal.map(p=>p[1]+' '+((p[0]-T.lo)/(T.hi-T.lo)*100).toFixed(1)+'%').join(',')+')';
+ let ticks;if(L.wind){$('lgEenh').textContent=UNITS[st.eenh].n+' ›';
+  ticks=st.eenh==='bft'?[[1.6,'2'],[5.5,'4'],[10.8,'6'],[17.2,'8'],[24.5,'10']]:(st.eenh==='ms'?[0,5,10,15,20,25]:st.eenh==='kn'?[0,10,20,30,40]:[0,20,40,60,80]).map(t=>[st.eenh==='ms'?t:st.eenh==='kn'?t/1.943844:t/3.6,String(t)])}
+ else{$('lgEenh').textContent=L.eenh;ticks=L.ticks.map(t=>[t,L.fmt(t)])}
+ $('lgTicks').innerHTML=ticks.filter(t=>t[0]>=T.lo&&t[0]<=T.hi).map(t=>{const x=(t[0]-T.lo)/(T.hi-T.lo)*100;return '<span style="left:'+Math.min(96,Math.max(4,x)).toFixed(1)+'%">'+esc(t[1])+'</span>'}).join('')}
+$('legenda').onclick=()=>{if(!LAYERS[st.laag].wind){toast('Eenheid wisselen kan bij wind en vlagen');return}setEenh(UORDER[(UORDER.indexOf(st.eenh)+1)%4])};
+function setEenh(u){st.eenh=u;store.set('eenh',u);legenda();updSpot();bars();toast('Windsnelheid in '+UNITS[u].n);if($('paneel').classList.contains('open'))paneel()}
+let tT;function toast(t){const e=$('toast');e.textContent=t;e.classList.add('show');clearTimeout(tT);tT=setTimeout(()=>e.classList.remove('show'),1600)}
+
+/* ---------- lagen ---------- */
+function lagen(){$('lagen').innerHTML=ORDER.map(k=>{const L=LAYERS[k],T=luts[k];return '<button class="keuze'+(k===st.laag?' aan':'')+'" data-l="'+k+'" aria-pressed="'+(k===st.laag)+'"><span class="sw" style="background:linear-gradient(90deg,'+L.pal.map(p=>p[1]+' '+((p[0]-T.lo)/(T.hi-T.lo)*100).toFixed(0)+'%').join(',')+')"></span>'+L.naam+'</button>'}).join('')}
+$('lagen').onclick=e=>{const b=e.target.closest('[data-l]');if(!b)return;st.laag=b.dataset.l;store.set('laag',st.laag);lagen();legenda();buildField();bars()};
+
+/* ---------- tijdlijn ---------- */
+const CW=14,strook=$('strook');let scrollLock=false,playT=null;
+function rail(){let h='<div class="pad"></div>';const days=[];
+ for(let i=0;i<H;i++){const d=tijd(i),hr=d.getHours();if(hr===0||i===0)days.push([i,d]);h+='<button class="u'+(hr===0?' d0':'')+(hr%6===0?' d6':'')+(i<nowIdx?' voorbij':'')+'" data-h="'+i+'" tabindex="-1" aria-label="'+tlabel(i)+'"><b></b></button>'}
+ h+='<div class="pad"></div>';
+ for(const [i,d] of days){if(i===0&&d.getHours()>18)continue;h+='<span class="dag" style="left:calc(50cqw - 7px + '+(i*CW)+'px)">'+DAG[d.getDay()]+' '+d.getDate()+'</span>'}
+ $('rail').innerHTML=h}
+function bars(){if(!F)return;const vals=[];for(let i=0;i<H;i++)vals.push(lval(st.laag,punt(i,st.spot.lat,st.spot.lon)));
+ const L=LAYERS[st.laag],T=luts[st.laag],lo=st.laag==='temp'?Math.min(...vals)-2:0,hi=st.laag==='temp'?Math.max(...vals)+1:Math.max(L.wind?12:st.laag==='regen'?2:100,...vals);
+ document.querySelectorAll('#rail .u b').forEach((b,i)=>{const v=vals[i];b.style.height=Math.max(2,(v-lo)/(hi-lo||1)*38)+'px';b.style.background=kleur(st.laag,v)})}
+strook.addEventListener('scroll',()=>{if(scrollLock)return;const i=Math.max(0,Math.min(H-1,Math.round(strook.scrollLeft/CW)));if(i!==st.h)setUur(i,false)},{passive:true});
+$('rail').addEventListener('click',e=>{const b=e.target.closest('[data-h]');if(b){stop();setUur(+b.dataset.h,true)}});
+strook.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();stop();setUur(Math.max(0,Math.min(H-1,st.h+(e.key==='ArrowRight'?1:-1))),true)}});
+function setUur(i,scroll){st.h=i;$('tijdlabel').textContent=(i===nowIdx?'Nu · ':'')+tlabel(i);
+ if(scroll){scrollLock=true;strook.scrollTo({left:i*CW,behavior:RM?'auto':'smooth'});clearTimeout(setUur.t);setUur.t=setTimeout(()=>scrollLock=false,450)}
+ buildField();updSpot();if($('paneel').classList.contains('open'))markeer();if(pijlen())needBase=true}
+function stop(){if(playT){clearInterval(playT);playT=null;$('play').textContent='▶';$('play').setAttribute('aria-label','Afspelen')}}
+$('play').onclick=()=>{if(playT){stop();return}$('play').textContent='❚❚';$('play').setAttribute('aria-label','Pauzeren');playT=setInterval(()=>setUur(st.h>=H-1?nowIdx:st.h+1,true),650)};
+
+/* ---------- paneel ---------- */
+let reeks=[];
+function paneel(){const s=st.spot;reeks=[];for(let i=0;i<H;i++)reeks.push(punt(i,s.lat,s.lon));
+ $('pNaam').textContent=s.n;$('pSub').textContent=nl(s.lat,2)+'° NB · '+nl(s.lon,2)+'° OL · '+H+' uur vooruit';
+ tabel();markeer();
+ $('eenheden').innerHTML=UORDER.map(u=>'<button class="keuze'+(u===st.eenh?' aan':'')+'" data-u="'+u+'">'+UNITS[u].n+'</button>').join('');
+ $('weergave').innerHTML=[['bewegend','Bewegende lijnen'],['pijlen','Pijlen']].map(w=>'<button class="keuze'+(w[0]===st.weergave?' aan':'')+'" data-w="'+w[0]+'">'+w[1]+'</button>').join('');
+ const fd=new Date(M.opgehaald);$('pNoot').textContent='Bron: Open-Meteo, model '+M.model+'. Opgehaald '+DAG[fd.getDay()].toLowerCase()+' '+fd.getDate()+' '+MND[fd.getMonth()]+' '+pad(fd.getHours())+':'+pad(fd.getMinutes())+'. Waarden voor dit punt zijn geïnterpoleerd uit een rooster van 0,25 graad (ongeveer 25 km), dus lokale verschillen aan de kust of in de stad kunnen groter zijn.'}
+function tabel(){const u=UNITS[st.eenh];let hd='<thead><tr><th class="vast">Uur</th>',r={r:'Richting',w:'Wind '+u.n,g:'Vlagen',b:'Bft',t:'Temp °C',p:'Regen mm',c:'Wolken %'},rows={};for(const k in r)rows[k]='<tr><th class="vast">'+esc(r[k])+'</th>';
+ reeks.forEach((p,i)=>{const d=tijd(i),ds=d.getHours()===0?' dagstart':'',c=' data-h="'+i+'"';
+  hd+='<th class="'+ds+'"'+c+'>'+(d.getHours()===0||i===0?DAG[d.getDay()]+'<br>':'<br>')+pad(d.getHours())+'</th>';
+  rows.r+='<td class="'+ds+'"'+c+'><span class="pijl" style="transform:rotate('+Math.round(p.wd)+'deg)">↓</span></td>';
+  rows.w+='<td class="'+ds+'"'+c+' style="background:'+kleur('wind',p.ws)+'">'+wfmt(p.ws)+'</td>';
+  rows.g+='<td class="'+ds+'"'+c+' style="background:'+kleur('wind',p.wg)+'">'+wfmt(p.wg)+'</td>';
+  rows.b+='<td class="'+ds+'"'+c+'>'+bft(p.ws)+'</td>';
+  rows.t+='<td class="'+ds+'"'+c+' style="background:'+kleur('temp',p.t)+'">'+nl(p.t,0)+'</td>';
+  rows.p+='<td class="'+ds+'"'+c+(p.p>=.05?' style="background:'+kleur('regen',p.p)+'"':'')+'>'+(p.p>=.05?nl(p.p,1):'')+'</td>';
+  rows.c+='<td class="'+ds+'"'+c+' style="background:'+kleur('wolken',p.c)+'">'+nl(p.c,0)+'</td>'});
+ $('tabel').innerHTML=hd+'</tr></thead><tbody>'+Object.values(rows).map(x=>x+'</tr>').join('')+'</tbody>'}
+$('tabel').addEventListener('click',e=>{const c=e.target.closest('[data-h]');if(c){stop();setUur(+c.dataset.h,true)}});
+function markeer(){const p=reeks[st.h];if(!p)return;const u=UNITS[st.eenh];
+ $('pNu').innerHTML='<div><span class="label">Wind · '+esc(tlabel(st.h))+'</span><b>'+wfmt(p.ws)+'<small>'+u.n+'</small></b><i><span class="pijl" style="transform:rotate('+Math.round(p.wd)+'deg)">↓</span> uit '+rnaam(p.wd)+', '+bft(p.ws)+' Bft</i></div>'+
+  '<div><span class="label">Vlagen</span><b>'+wfmt(p.wg)+'<small>'+u.n+'</small></b><i>'+bft(p.wg)+' Bft</i></div>'+
+  '<div><span class="label">Temperatuur</span><b>'+nl(p.t,0)+'<small>°C</small></b><i>'+nl(p.c,0)+'% bewolkt</i></div>'+
+  '<div><span class="label">Regen</span><b>'+nl(p.p,1)+'<small>mm</small></b><i>in dit uur</i></div>';
+ document.querySelectorAll('#tabel .gekozen').forEach(c=>c.classList.remove('gekozen'));
+ document.querySelectorAll('#tabel [data-h="'+st.h+'"]').forEach(c=>c.classList.add('gekozen'));
+ const th=document.querySelector('#tabel thead [data-h="'+st.h+'"]'),doos=$('tabelDoos');if(th){const x=th.offsetLeft-doos.clientWidth/2+th.offsetWidth/2;doos.scrollTo({left:Math.max(0,x),behavior:'auto'})}
+ drawWind();drawTemp()}
+function axisDays(W,pl,pr,Hh,top){let s='';for(let i=0;i<H;i++){const d=tijd(i);if(d.getHours()===0){const x=pl+i/(H-1)*(W-pl-pr);s+='<line x1="'+x+'" x2="'+x+'" y1="'+top+'" y2="'+(Hh-16)+'" stroke="#dfe1e5"/><text x="'+(x+4)+'" y="'+(Hh-4)+'">'+DAG[d.getDay()].toUpperCase()+' '+d.getDate()+'</text>'}}return s}
+function drawWind(){const fig=$('figWind'),svg=fig.querySelector('svg'),W=fig.clientWidth,Hh=fig.clientHeight;if(!W||!reeks.length)return;
+ const u=UNITS[st.eenh],cv=v=>st.eenh==='bft'?v:u.f(v);const pl=30,pr=8,top=10,bot=Hh-18;
+ const mxv=Math.max(...reeks.map(p=>p.wg)),mx=Math.max(st.eenh==='bft'?6:cv(10),st.eenh==='bft'?bft(mxv)+1:cv(mxv)*1.08);
+ const X=i=>pl+i/(H-1)*(W-pl-pr),Y=v=>bot-(st.eenh==='bft'?bft(v):cv(v))/mx*(bot-top);
+ const step=mx>60?20:mx>30?10:mx>12?5:2;let g='';for(let v=0;v<=mx;v+=step){const y=bot-v/mx*(bot-top);g+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y+'" y2="'+y+'" stroke="#eceef1"/><text x="'+(pl-5)+'" y="'+(y+3)+'" text-anchor="end">'+v+'</text>'}
+ const gust='M'+X(0)+' '+bot+reeks.map((p,i)=>'L'+X(i).toFixed(1)+' '+Y(p.wg).toFixed(1)).join('')+'L'+X(H-1)+' '+bot+'Z';
+ const line=reeks.map((p,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(p.ws).toFixed(1)).join('');
+ const xs=X(st.h);
+ svg.innerHTML=g+axisDays(W,pl,pr,Hh,top)+'<path d="'+gust+'" fill="#e8eef7" stroke="#9fb6dc" stroke-width="1"/><path d="'+line+'" fill="none" stroke="#4b6b9a" stroke-width="2" stroke-linejoin="round"/>'+
+  '<line x1="'+xs+'" x2="'+xs+'" y1="'+top+'" y2="'+bot+'" stroke="#1d1d1f" stroke-width="1.5"/><rect x="'+(xs-3.5)+'" y="'+(Y(reeks[st.h].ws)-3.5)+'" width="7" height="7" fill="#4b6b9a" stroke="#fff"/>'+
+  '<text x="'+pl+'" y="9">'+esc(u.n)+'</text>'}
+function drawTemp(){const fig=$('figTemp'),svg=fig.querySelector('svg'),W=fig.clientWidth,Hh=fig.clientHeight;if(!W||!reeks.length)return;
+ const pl=30,pr=8,top=12,bot=Hh-18,ts=reeks.map(p=>p.t),lo=Math.floor(Math.min(...ts))-1,hi=Math.ceil(Math.max(...ts))+1,pm=Math.max(2,...reeks.map(p=>p.p));
+ const X=i=>pl+i/(H-1)*(W-pl-pr),Y=v=>bot-(v-lo)/(hi-lo)*(bot-top),bw=Math.max(1,(W-pl-pr)/H-1);
+ let g='';const stp=hi-lo>12?5:2;for(let v=Math.ceil(lo/stp)*stp;v<=hi;v+=stp){const y=Y(v);g+='<line x1="'+pl+'" x2="'+(W-pr)+'" y1="'+y+'" y2="'+y+'" stroke="#eceef1"/><text x="'+(pl-5)+'" y="'+(y+3)+'" text-anchor="end">'+v+'°</text>'}
+ const rain=reeks.map((p,i)=>p.p<.05?'':'<rect x="'+(X(i)-bw/2).toFixed(1)+'" y="'+(bot-p.p/pm*(bot-top)).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+(p.p/pm*(bot-top)).toFixed(1)+'" fill="#9fb6dc"/>').join('');
+ const line=reeks.map((p,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(p.t).toFixed(1)).join('');const xs=X(st.h);
+ svg.innerHTML=g+axisDays(W,pl,pr,Hh,top)+rain+'<path d="'+line+'" fill="none" stroke="#1d1d1f" stroke-width="1.5" stroke-linejoin="round"/><line x1="'+xs+'" x2="'+xs+'" y1="'+top+'" y2="'+bot+'" stroke="#1d1d1f" stroke-width="1.5"/>'+
+  '<text x="'+(W-pr)+'" y="10" text-anchor="end">max '+nl(pm,1)+' mm</text>'}
+const roP=new ResizeObserver(()=>{if($('paneel').classList.contains('open')){drawWind();drawTemp()}});roP.observe($('figWind'));
+function openPaneel(){paneel();$('paneel').classList.add('open');$('paneel').setAttribute('aria-hidden','false');$('pSluit').focus({preventScroll:true})}
+function sluitPaneel(){$('paneel').classList.remove('open');$('paneel').setAttribute('aria-hidden','true')}
+$('spot').onclick=openPaneel;$('pSluit').onclick=sluitPaneel;$('pKaart').onclick=sluitPaneel;
+$('eenheden').onclick=e=>{const b=e.target.closest('[data-u]');if(b)setEenh(b.dataset.u)};
+$('weergave').onclick=e=>{const b=e.target.closest('[data-w]');if(!b)return;st.weergave=b.dataset.w;store.set('weergave',st.weergave);fc.setTransform(1,0,0,1,0,0);fc.clearRect(0,0,fx.width,fx.height);if(!pijlen())resetParticles();needBase=true;paneel()};
+
+/* ---------- plekken ---------- */
+function lijst(){const q=$('zoek').value.trim().toLowerCase(),rs=CITIES.filter(c=>c[0].toLowerCase().includes(q)).sort((a,b)=>a[0].localeCompare(b[0],'nl'));
+ $('plekLijst').innerHTML=rs.length?rs.map(c=>{const p=punt(st.h,c[1],c[2]);return '<button class="lijst-rij" data-c="'+esc(c[0])+'"><span class="titel">'+esc(c[0])+'</span><span class="waarde"><span class="pijl" style="transform:rotate('+Math.round(p.wd)+'deg)">↓</span> '+wfmt(p.ws)+' '+UNITS[st.eenh].n+'</span>'+(c[4]?'<span class="tag">'+c[4]+'</span>':'')+'</button>'}).join(''):'<div class="leeg">Geen plaats gevonden. Tik op de kaart om elk punt te kiezen.</div>'}
+$('plekBtn').onclick=()=>{$('plekken').hidden=false;$('zoek').value='';lijst()};
+$('plekSluit').onclick=()=>$('plekken').hidden=true;
+$('plekken').onclick=e=>{if(e.target===$('plekken'))$('plekken').hidden=true};
+$('zoek').oninput=lijst;
+$('plekLijst').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;const c=CITIES.find(x=>x[0]===b.dataset.c);$('plekken').hidden=true;
+ setSpot({n:c[0],lat:c[1],lon:c[2]});const z=Math.max(view.s,view.smin*1.6);view.s=z;view.cx=c[2];view.cy=my(c[1]);clamp();needBase=true;resetParticles()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('plekken').hidden=true;sluitPaneel()}});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)trailsClear=true});
+
+
+/* ---------- start ---------- */
+let klaar=false,bezig=false,offline=false;
+function stempel(ms){const d=new Date(ms),v=new Date();return (d.toDateString()===v.toDateString()?'vandaag':DAG[d.getDay()].toLowerCase()+' '+d.getDate()+' '+MND[d.getMonth()])+' '+pad(d.getHours())+':'+pad(d.getMinutes())}
+function status(){$('run').textContent=bezig?'Bijwerken…':'Bijgewerkt '+stempel(M.opgehaald);
+ const now=Date.now()/1000,end=T0+(H-1)*3600,m=$('melding');m.hidden=true;m.className='melding';
+ if(now>end+3600){m.hidden=false;m.className='melding fout';m.textContent='Deze voorspelling is verlopen. Maak verbinding en tik op ↻ om bij te werken.'}
+ else if(offline&&Date.now()-M.opgehaald>3*3600e3){m.hidden=false;m.textContent='Geen verbinding. Je ziet de voorspelling van '+stempel(M.opgehaald)+'.'}
+ $('legenda').style.top=m.hidden?'':(m.offsetHeight+20)+'px'}
+function herstart(){const now=Date.now()/1000;nowIdx=Math.max(0,Math.min(H-1,Math.floor((now-T0)/3600)));
+ rail();setUur(nowIdx,false);requestAnimationFrame(()=>{strook.scrollLeft=nowIdx*CW});bars();needBase=true;resetParticles();status();
+ if($('paneel').classList.contains('open'))paneel()}
+function init(){lagen();legenda();size();const ro=new ResizeObserver(()=>{size()});ro.observe($('kaart'));klaar=true;herstart();
+ const l=$('laden');if(l)l.remove();requestAnimationFrame(loop)}
+async function ververs(handmatig){if(bezig)return;bezig=true;$('ververs').disabled=true;if(klaar)status();
+ try{const d=await haalLive();offline=false;bewaar(d);apply(d);if(klaar){herstart();if(handmatig)toast('Voorspelling bijgewerkt')}else init()}
+ catch(e){offline=true;if(!klaar){$('ladenTekst').textContent='De voorspelling kon niet worden opgehaald. Controleer je verbinding.';$('laden').querySelector('.balk').hidden=true;$('opnieuw').hidden=false}else if(handmatig)toast('Bijwerken lukt niet, geen verbinding')}
+ bezig=false;$('ververs').disabled=false;if(klaar)status()}
+$('ververs').onclick=()=>ververs(true);
+$('opnieuw').onclick=()=>{$('opnieuw').hidden=true;$('laden').querySelector('.balk').hidden=false;$('ladenTekst').textContent='Voorspelling ophalen';ververs(false)};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&klaar){const now=Date.now()/1000;if(Math.floor((now-T0)/3600)!==nowIdx)herstart();if(Date.now()-M.opgehaald>30*60e3)ververs(false)}});
+load().then(()=>{const c=leesCache();if(c&&c.H){apply(c);init()}if(!c||Date.now()-c.opgehaald>30*60e3)ververs(false)})
+ .catch(()=>{$('ladenTekst').textContent='De app kon niet worden geladen. Probeer het opnieuw.';$('laden').querySelector('.balk').hidden=true;$('opnieuw').hidden=false});
+if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+</script>
+</body>
+</html>
